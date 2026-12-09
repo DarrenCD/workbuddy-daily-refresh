@@ -288,8 +288,9 @@ def from_jina(handle):
         t = re.sub(r"\bShow more\s*$", "", t, flags=re.I).strip()
         if len(t) < 40:
             continue
+        # 页面按 u 去重，预览页拿不到单帖 id，这里用 #pN 让每条唯一（点开仍是主页）
         posts.append({"h": handle, "t": t[:900], "at": now,
-                      "u": "https://x.com/%s" % handle,
+                      "u": "https://x.com/%s#p%d" % (handle, len(posts) + 1),
                       "l": 0, "r": 0, "c": 0, "v": 0})
     if not posts:
         raise RuntimeError("无正文")
@@ -323,7 +324,8 @@ def main():
     token = (os.environ.get("X_BEARER_TOKEN") or "").strip()
     sd_key = (os.environ.get("SOCIALDATA_API_KEY") or "").strip()
 
-    if "--force" not in sys.argv and fresh_enough():
+    # 4 小时去重只为省付费额度；无凭据（jina 兜底）时免费，就一直抓
+    if "--force" not in sys.argv and (token or sd_key) and fresh_enough():
         return 0
 
     got, used = {}, None
