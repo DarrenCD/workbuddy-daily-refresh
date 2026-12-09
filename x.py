@@ -252,6 +252,50 @@ SNAP_URL = "https://textdb.dev/api/data/wb-c7d2f4a91b6e3805fa2d1c74e9b8a603"
 FRESH_HOURS = float(os.environ.get("FRESH_HOURS") or 4)   # 线上 x 比这还新就跳过，省额度
 
 
+# ---------------- ④ 无凭据兜底：r.jina.ai 渲染代理 + X 的 SEO 预览页 ----------------
+# 现实：X 现在对未登录访客只放「profile 预览」，能给几条最新正文，但没有时间/互动数/单帖链接。
+# 不同账号命中率不同（名记常能出，球队官号常撞登录墙），所以只当最后的兜底。
+JINA_BASE = (os.environ.get("JINA_BASE") or "https://r.jina.ai").rstrip("/")
+
+
+def clean_md(s):
+    s = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", s or "")          # 图片
+    s = re.sub(r"\[(?:Video|GIF)\s*\d*\]\([^)]*\)", " ", s)      # 视频占位
+    s = re.sub(r"\[([^\]]{1,80})\]\(https?://x\.com/[^)]*\)", r"\1", s)  # 站内链接留文字
+    s = re.sub(r"\[([^\]]{1,80})\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"https?://\S+", " ", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip()
+
+
+def from_jina(handle):
+    md = http("%s/https://x.com/%s" % (JINA_BASE, handle), timeout=50, tries=2,
+              headers={"x-no-cache": "true", "Accept-Language": "en-US,en;q=0.9"})
+    body = md
+    m = re.search(r"^##\s+.*?posts.*?$", body, re.M | re.I)
+    if m:
+        body = body[m.end():]
+    for stop in ("Post job cleanup", "\n## ", "Don't miss what", "Terms of Service"):
+        i = body.find(stop)
+        if i > 0:
+            body = body[:i]
+    if re.search(r"See what.s happening|Log in to|Continue with Google", body):
+        raise RuntimeError("登录墙")
+    posts, now = [], datetime.now(BJ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    for item in re.split(r"^\s*\*\s{2,}", body, flags=re.M):
+        t = clean_md(item)
+        t = re.sub(r"^(?:Pinned|Show more)\b[\s:：]*", "", t, flags=re.I)   # 置顶标记不是正文
+        t = re.sub(r"\bShow more\s*$", "", t, flags=re.I).strip()
+        if len(t) < 40:
+            continue
+        posts.append({"h": handle, "t": t[:900], "at": now,
+                      "u": "https://x.com/%s" % handle,
+                      "l": 0, "r": 0, "c": 0, "v": 0})
+    if not posts:
+        raise RuntimeError("无正文")
+    return posts
+
+
 def fresh_enough():
     """线上 x.updated 距今不到 FRESH_HOURS 小时 → 本轮不用抓（Actions 每 2 小时一轮）。"""
     try:
@@ -311,6 +355,14 @@ def main():
                 print("[ok] %s ← socialdata（%d 条）" % (h, len(posts)))
             except Exception as e:
                 print("[fail] %s @ socialdata: %s" % (h, str(e)[:110]))
+        # ④ 无凭据兜底（文本版）
+        if posts is None:
+            try:
+                posts = from_jina(h)
+                used = used or "jina"
+                print("[ok] %s ← jina 预览页（%d 条，纯文本）" % (h, len(posts)))
+            except Exception as e:
+                print("[fail] %s @ jina: %s" % (h, str(e)[:110]))
         if posts:
             posts.sort(key=lambda p: p["at"], reverse=True)
             got[h] = posts[:PER_ACCOUNT]
@@ -331,9 +383,10 @@ def main():
 
     seen, uniq = set(), []
     for p in posts:
-        if p["u"] in seen:
+        k = (p["h"], p["u"], (p["t"] or "")[:60])   # jina 源的 u 都是主页，不能只按链接去重
+        if k in seen:
             continue
-        seen.add(p["u"])
+        seen.add(k)
         uniq.append(p)
     uniq.sort(key=lambda p: p["at"], reverse=True)
     uniq = uniq[:MAX_POSTS]
@@ -349,7 +402,9 @@ def main():
         "updated": now.strftime("%Y-%m-%dT%H:%M:%S+08:00"),
         "window": "%s → %s" % (ats[0][5:16].replace("T", " "), ats[-1][5:16].replace("T", " ")),
         "total": len(uniq),
-        "note": "自动抓取 3 个账号近 %d 天；已跳过转推，非全量流水。" % WINDOW_DAYS,
+        "note": ("文本版：仅抓正文，无互动数与单帖链接（X 登录墙限制，配好 API 凭据后自动升级）"
+                 if used == "jina" else
+                 "自动抓取 3 个账号近 %d 天；已跳过转推，非全量流水。" % WINDOW_DAYS),
         "accounts": accs,
         "posts": uniq,
     }
