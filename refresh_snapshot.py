@@ -30,6 +30,8 @@ today_key = "%d-%d" % (now.month, now.day)
 old = {}
 try:
     old = json.loads(fetch(URL, timeout=30, tries=2))
+    for _ in range(2):                      # textdb 偶发把整份 JSON 再编码一层
+        if isinstance(old, str): old = json.loads(old)
     if not isinstance(old, dict): old = {}
     print("[ok] 旧快照 date=%s" % old.get("date"))
 except Exception as e:
