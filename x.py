@@ -198,22 +198,46 @@ def parse_date_iso(s):
 
 
 # ---------------- ③ socialdata.tools ----------------
+# 文档：profile = GET /twitter/user/{username}；时间线 = GET /twitter/user/{user_id}/tweets
+# 时间线只认数字 user_id，所以先解析一次（成本极低），同一次运行内缓存。
+_SD_ID = {}
+
+
+def sd_user_id(handle, key):
+    if handle in _SD_ID:
+        return _SD_ID[handle]
+    hdr = {"Authorization": "Bearer %s" % key, "Accept": "application/json"}
+    d = json.loads(http("https://api.socialdata.tools/twitter/user/%s" % handle,
+                        headers=hdr, tries=1))
+    uid = d.get("id_str") or (str(d.get("id")) if d.get("id") else "")
+    if not uid:
+        raise RuntimeError("profile 里没有 id")
+    _SD_ID[handle] = uid
+    return uid
+
+
 def from_socialdata(handle, key):
     hdr = {"Authorization": "Bearer %s" % key, "Accept": "application/json"}
-    d = json.loads(http("https://api.socialdata.tools/twitter/user/%s/tweets" % handle,
+    uid = sd_user_id(handle, key)
+    d = json.loads(http("https://api.socialdata.tools/twitter/user/%s/tweets" % uid,
                         headers=hdr, tries=1))
     out = []
     for it in (d.get("tweets") or []):
-        if it.get("is_retweet") or it.get("is_reply"):
-            continue
+        if it.get("retweeted_status") or it.get("in_reply_to_status_id_str"):
+            continue                                     # 跳过转推与回复
         dt = parse_date_iso(it.get("tweet_created_at"))
         if dt is None:
             continue
+        if datetime.now(timezone.utc) - dt > timedelta(days=WINDOW_DAYS):
+            continue
+        txt = (it.get("full_text") or it.get("text") or "").strip()
+        if not txt:
+            continue
         out.append({
             "h": handle,
-            "t": (it.get("full_text") or "").strip()[:900],
+            "t": txt[:900],
             "at": iso_bj(dt),
-            "u": "https://x.com/%s/status/%s" % (handle, it.get("id_str")),
+            "u": "https://x.com/%s/status/%s" % (handle, it.get("id_str") or it.get("id")),
             "c": int(it.get("reply_count") or 0),
             "r": int(it.get("retweet_count") or 0),
             "l": int(it.get("favorite_count") or 0),
@@ -224,9 +248,39 @@ def from_socialdata(handle, key):
     return out
 
 
+SNAP_URL = "https://textdb.dev/api/data/wb-c7d2f4a91b6e3805fa2d1c74e9b8a603"
+FRESH_HOURS = float(os.environ.get("FRESH_HOURS") or 4)   # 线上 x 比这还新就跳过，省额度
+
+
+def fresh_enough():
+    """线上 x.updated 距今不到 FRESH_HOURS 小时 → 本轮不用抓（Actions 每 2 小时一轮）。"""
+    try:
+        txt = http(SNAP_URL, timeout=25, tries=1)
+        v = json.loads(txt)
+        for _ in range(2):
+            if isinstance(v, str):
+                v = json.loads(v)
+        up = ((v or {}).get("x") or {}).get("updated") or ""
+        if not up:
+            return False
+        dt = datetime.fromisoformat(up.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=BJ)
+        age = (datetime.now(BJ) - dt).total_seconds() / 3600.0
+        if 0 <= age < FRESH_HOURS:
+            print("[skip] 线上 x 数据 %.1f 小时前刚更新（阈值 %.1fh），本轮不抓" % (age, FRESH_HOURS))
+            return True
+    except Exception as e:
+        print("[warn] 读线上 x 时间失败: %s" % str(e)[:70])
+    return False
+
+
 def main():
     token = (os.environ.get("X_BEARER_TOKEN") or "").strip()
     sd_key = (os.environ.get("SOCIALDATA_API_KEY") or "").strip()
+
+    if "--force" not in sys.argv and fresh_enough():
+        return 0
 
     got, used = {}, None
     for acc in ACCOUNTS:
