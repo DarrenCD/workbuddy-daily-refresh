@@ -1,0 +1,13 @@
+name: probe5
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: probe
+        run: |
+          python -V
+          python probe5.py
