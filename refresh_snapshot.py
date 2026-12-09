@@ -275,11 +275,48 @@ if hp is None:
     hp = old.get("hupu")
     print("[keep] 沿用旧虎扑数据" if hp else "[warn] 无虎扑数据")
 
+# 9.6 X · 场边（x.py 抓 3 个 X 账号，页面「X · 场边」模块读这个字段）
+#     体积控制：正文截 400 字、最多 30 条；抓取失败时沿用线上旧值 old["x"]（页面最后才回落到内置兜底）
+X_TEXT_MAX = 400
+
+xx = None
+try:
+    xf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "x.json")
+    if os.path.exists(xf):
+        xraw = json.load(open(xf, encoding="utf-8"))
+        xposts = []
+        for p in (xraw.get("posts") or [])[:30]:
+            if not (p.get("t") and p.get("at")):
+                continue
+            it = {"h": p.get("h") or "", "t": _cut(p.get("t"), X_TEXT_MAX),
+                  "at": p.get("at") or "", "u": p.get("u") or "",
+                  "l": int(p.get("l") or 0), "r": int(p.get("r") or 0),
+                  "c": int(p.get("c") or 0), "v": int(p.get("v") or 0)}
+            if p.get("k"):
+                it["k"] = _cut(p.get("k"), 80)
+            xposts.append(it)
+        if xposts:
+            xx = {"updated": xraw.get("updated") or "",
+                  "window": xraw.get("window") or "",
+                  "total": xraw.get("total") or len(xposts),
+                  "note": xraw.get("note") or "",
+                  "accounts": xraw.get("accounts") or [],
+                  "posts": xposts}
+            print("[ok] X 场边：%d 条（%s）" % (len(xposts), xx["updated"]))
+except Exception as e:
+    print("[warn] 读 X 数据失败: %s" % str(e)[:70])
+if xx is None:
+    xx = old.get("x")
+    if xx:
+        print("[keep] 沿用旧 X 数据（%s）" % (xx.get("updated") or "无时间戳"))
+    else:
+        print("[warn] 无 X 数据，页面将用内置兜底")
+
 # 10. payload + POST（Content-Type 必须是 application/json，带 charset 会 500）
 payload = {"ts": int(time.time() * 1000), "date": date_str, "hero": hero, "weibo": weibo, "news": news,
            "ai": ai, "todayKey": today_key, "today": today,
            "opinion": {"batch": collected_at, "summary": summary, "rows": rows}, "baidu": baidu,
-           "basketball": bb or old.get("basketball"), "hupu": hp}
+           "basketball": bb or old.get("basketball"), "hupu": hp, "x": xx}
 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 print("\nPAYLOAD bytes=%d news=%d ai=%d weibo=%d baidu=%d zhihu=%d rows=%d today=%d" %
       (len(body), len(news), len(ai), len(weibo), len(baidu), len(zhihu), len(rows), len(today)))
