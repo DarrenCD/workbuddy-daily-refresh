@@ -30,6 +30,16 @@ jobs:
         continue-on-error: true
         run: python hupu.py
 
+      - name: 抓取 X 场边（3 个账号：球队/公关/名记）
+        # 主源是 Nitter 镜像（xcancel 等），机房 IP 可能被限流；官方 API / socialdata 作为备源。
+        # 全部失败时 x.py 不改动 assets/x.json，refresh_snapshot.py 会沿用线上旧 x 字段，不会清空页面。
+        continue-on-error: true
+        env:
+          XCANCEL_BASE: ${{ vars.XCANCEL_BASE }}
+          X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
+          SOCIALDATA_API_KEY: ${{ secrets.SOCIALDATA_API_KEY }}
+        run: python x.py
+
       - name: 抓取篮球数据（ESPN 官方）
         run: python basketball.py
 
