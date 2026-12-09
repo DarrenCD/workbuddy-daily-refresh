@@ -1,36 +1,34 @@
 # -*- coding: utf-8 -*-
-"""临时探针 #2：看 200 页面到底是什么，并试公开镜像站。跑完可删。"""
+"""临时探针 #3：渲染代理能否绕过机房 IP 封锁。跑完可删。"""
 import urllib.request, urllib.error, re, time
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
-H = {"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
-     "Accept-Language": "en-US,en;q=0.9"}
 
-TARGETS = [
-    ("nitter-net",   "https://nitter.net/trailblazers"),
-    ("nitter-tiek",  "https://nitter.tiekoetter.com/trailblazers"),
-    ("twstalker",    "https://twstalker.com/trailblazers"),
-    ("sotwe",        "https://www.sotwe.com/trailblazers"),
-    ("xtrending",    "https://xtrending.com/trailblazers"),
-    ("synd2-cdn",    "https://cdn.syndication.twimg.com/timeline/profile?screen_name=trailblazers&with_replies=false"),
-    ("fx-statuses",  "https://api.fxtwitter.com/2/profile/trailblazers/statuses?count=20&with_replies=0"),
-    ("nitter-blanks", "https://nitter.blank-tape.com/trailblazers"),
-    ("nitter-drgn",  "https://nitter.drgns.space/trailblazers"),
+TESTS = [
+    ("jina-xcancel-html", "https://r.jina.ai/https://xcancel.com/trailblazers",
+     {"X-Return-Format": "html", "Accept": "text/html"}),
+    ("jina-xcancel-md",   "https://r.jina.ai/https://xcancel.com/trailblazers",
+     {"Accept": "text/plain"}),
+    ("jina-twstalker",    "https://r.jina.ai/https://twstalker.com/trailblazers",
+     {"X-Return-Format": "html", "Accept": "text/html"}),
+    ("jina-tiek",         "https://r.jina.ai/https://nitter.tiekoetter.com/trailblazers",
+     {"X-Return-Format": "html", "Accept": "text/html"}),
 ]
 
-for name, url in TARGETS:
+for name, url, extra in TESTS:
+    h = {"User-Agent": UA}
+    h.update(extra)
     t0 = time.time()
     try:
-        req = urllib.request.Request(url, headers=H)
-        with urllib.request.urlopen(req, timeout=18) as r:
-            raw = r.read()
-            txt = raw.decode("utf-8", "ignore")
-            has = [k for k in ("tweet-content", "timeline-item", "__NEXT_DATA__", "<article", "tweet_text", "status__content") if k in txt]
-            snippet = re.sub(r"\s+", " ", re.sub(r"<(script|style)[\s\S]*?</\1>", " ", txt))[:260]
-            print("OK   %-13s %s %6dB %.1fs keys=%s\n     %s" %
-                  (name, r.status, len(raw), time.time() - t0, has, snippet))
+        req = urllib.request.Request(url, headers=h)
+        with urllib.request.urlopen(req, timeout=45) as r:
+            txt = r.read().decode("utf-8", "ignore")
+            keys = [k for k in ("tweet-content", "timeline-item", "status__content", "tweet_text", "Title:") if k in txt]
+            print("OK   %-18s %s %7d chars %.1fs keys=%s\n     %s\n" %
+                  (name, r.status, len(txt), time.time() - t0, keys,
+                   re.sub(r"\s+", " ", txt)[:320]))
     except urllib.error.HTTPError as e:
-        print("HTTP %-13s %s %.1fs" % (name, e.code, time.time() - t0))
+        print("HTTP %-18s %s %.1fs %s\n" % (name, e.code, time.time() - t0, str(e.reason)[:60]))
     except Exception as e:
-        print("ERR  %-13s %s" % (name, str(e)[:80]))
+        print("ERR  %-18s %s\n" % (name, str(e)[:90]))
