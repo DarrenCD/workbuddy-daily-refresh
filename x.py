@@ -25,9 +25,10 @@ ACCOUNTS = [
     {"h": "TrailBlazersPR", "n": "Trail Blazers PR",      "r": "公关 / 伤情", "c": "#F2952E"},
     {"h": "ShamsCharania",  "n": "Shams Charania",        "r": "NBA 名记",    "c": "#1D9BF0"},
 ]
-NITTER_BASES = [b.strip().rstrip("/") for b in
-                (os.environ.get("XCANCEL_BASE") or
-                 "https://xcancel.com,https://nitter.poast.org").split(",") if b.strip()]
+# 公共 Nitter 镜像 2026-12 已基本全灭（xcancel 因法律程序停运返 451、nitter.net 停运、
+# tiekoetter 撞 Anubis、twstalker/sotwe 对机房 IP 返 403）。只有自建实例才值得配。
+# 需要时在仓库 Variables 里设 XCANCEL_BASE（逗号分隔多个），不要指望公共站。
+NITTER_BASES = [b.strip().rstrip("/") for b in (os.environ.get("XCANCEL_BASE") or "").split(",") if b.strip()]
 PER_ACCOUNT = 14      # 每个账号最多留几条
 MAX_POSTS = 30        # 账号合计上限（页面「精选」口径）
 WINDOW_DAYS = 4       # 只收最近 4 天（避免镜像返回很久以前的置顶）
@@ -267,6 +268,11 @@ def main():
         posts.extend(got.get(h) or [])
     if not posts:
         print("[warn] 没有抓到任何推文 → 保持 assets/x.json 不动，快照将沿用线上旧值")
+        print("[hint] 需要以下任一凭据才能稳定抓取：")
+        print("        · 仓库 Secret X_BEARER_TOKEN（X 官方 API v2，Basic 档）")
+        print("        · 仓库 Secret SOCIALDATA_API_KEY（socialdata.tools）")
+        print("        · 仓库 Variable  XCANCEL_BASE（自建 Nitter 实例地址）")
+        print("        · 或本地用 AE 互联（AgentEarth）抓到后用 patch_snapshot_x.py 合并")
         return 0
 
     seen, uniq = set(), []
