@@ -257,6 +257,25 @@ FRESH_HOURS = float(os.environ.get("FRESH_HOURS") or 4)   # 线上 x 比这还�
 # 不同账号命中率不同（名记常能出，球队官号常撞登录墙），所以只当最后的兜底。
 JINA_BASE = (os.environ.get("JINA_BASE") or "https://r.jina.ai").rstrip("/")
 
+# 2026-12-24 实测：r.jina.ai 被 X 登录墙挡住时会返回「Title: X URL Source:
+# Markdown Content: ... Log inSign up ...」或「Warning: This page maybe not yet
+# fully loaded ...」这类代理错误页；旧的「Log in to」正则漏过它们，2 条垃圾被写进
+# x.json 并合入线上快照。这里在整页与逐条两级都拦住。
+JINA_GATE = re.compile(
+    r"See what.s happening|Log in to|Log inSign up|Log in\s*Sign up"
+    r"|Continue with Google|Title:\s*X URL Source"
+    r"|This page maybe not yet fully loaded|Warning:\s*This page"
+    r"|enable JavaScript|Something went wrong",
+    re.I,
+)
+JINA_GARBAGE = re.compile(
+    r"Title:\s*X URL Source|Markdown Content:|\[\]\(|Log inSign up"
+    r"|Log in\s*Sign up|This page maybe not yet fully loaded"
+    r"|Warning:\s*This page|Consider using|enable JavaScript"
+    r"|Something went wrong|Sign in to X",
+    re.I,
+)
+
 
 def clean_md(s):
     s = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", s or "")          # 图片
@@ -279,14 +298,16 @@ def from_jina(handle):
         i = body.find(stop)
         if i > 0:
             body = body[:i]
-    if re.search(r"See what.s happening|Log in to|Continue with Google", body):
-        raise RuntimeError("登录墙")
+    if JINA_GATE.search(md[:2000]) or JINA_GATE.search(body[:1200]):
+        raise RuntimeError("登录墙/代理错误页")
     posts, now = [], datetime.now(BJ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
     for item in re.split(r"^\s*\*\s{2,}", body, flags=re.M):
         t = clean_md(item)
         t = re.sub(r"^(?:Pinned|Show more)\b[\s:：]*", "", t, flags=re.I)   # 置顶标记不是正文
         t = re.sub(r"\bShow more\s*$", "", t, flags=re.I).strip()
-        if len(t) < 40:
+        if len(t) < 40 or JINA_GARBAGE.search(t):
+            continue
+        if len(re.findall(r"[A-Za-z\u4e00-\u9fff]", t)) < 25:
             continue
         # 页面按 u 去重，预览页拿不到单帖 id，这里用 #pN 让每条唯一（点开仍是主页）
         posts.append({"h": handle, "t": t[:900], "at": now,
@@ -392,6 +413,11 @@ def main():
         uniq.append(p)
     uniq.sort(key=lambda p: p["at"], reverse=True)
     uniq = uniq[:MAX_POSTS]
+
+    # 无凭据兜底只有零星 1-2 条时，多半是登录墙/警告页残片，宁可沿用旧值也不要污染页面
+    if used == "jina" and len(uniq) < 3:
+        print("[warn] jina 兜底仅 %d 条（疑似错误页残片）→ 保持 assets/x.json 不动" % len(uniq))
+        return 0
 
     now = datetime.now(BJ)
     ats = sorted(p["at"] for p in uniq)
