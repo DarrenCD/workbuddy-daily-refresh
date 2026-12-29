@@ -1,91 +1,82 @@
 # -*- coding: utf-8 -*-
-"""临时探针：从 GHA runner 探测可用的 X 抓取源。验证完删除。"""
-import json, time, urllib.request, urllib.error, urllib.parse, re
+"""临时探针 2：细查 RSSHub / Nitter 实例 / jina 代理 syndication。验证完删除。"""
+import json, time, re, urllib.request, urllib.error
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/124.0")
 
-def get(url, headers=None, data=None, timeout=25):
-    h = {"User-Agent": UA, "Accept": "text/html,application/json,*/*", "Accept-Language": "en-US,en;q=0.9"}
+def get(url, headers=None, timeout=25):
+    h = {"User-Agent": UA, "Accept": "text/html,application/json,application/rss+xml,*/*",
+         "Accept-Language": "en-US,en;q=0.9"}
     if headers:
         h.update(headers)
     t = time.time()
     try:
-        req = urllib.request.Request(url, headers=h, data=data)
+        req = urllib.request.Request(url, headers=h)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             b = r.read()
-            return {"url": url, "status": r.status, "len": len(b), "sec": round(time.time() - t, 1),
+            return {"status": r.status, "len": len(b), "sec": round(time.time() - t, 1),
                     "body": b.decode("utf-8", "ignore")}
     except urllib.error.HTTPError as e:
         b = e.read() if hasattr(e, "read") else b""
-        return {"url": url, "status": e.code, "len": len(b), "sec": round(time.time() - t, 1),
-                "body": b.decode("utf-8", "ignore")[:400], "err": "HTTPError"}
+        return {"status": e.code, "len": len(b), "sec": round(time.time() - t, 1),
+                "body": b.decode("utf-8", "ignore")[:500]}
     except Exception as e:
-        return {"url": url, "status": 0, "len": 0, "sec": round(time.time() - t, 1), "err": "%s: %s" % (type(e).__name__, str(e)[:120])}
+        return {"status": 0, "len": 0, "sec": round(time.time() - t, 1),
+                "body": "", "err": "%s: %s" % (type(e).__name__, str(e)[:100])}
 
-def brief(r, n=300):
-    body = (r.get("body") or "").replace("\n", " ")
-    flags = []
-    for kw in ["__NEXT_DATA__", "timeline", "tweet", "entries", "Log in", "login", "protected", "Rate limit", "rss", "<item>", "guest"]:
-        if kw.lower() in body.lower():
-            flags.append(kw)
-    print("  status=%s len=%s sec=%s err=%s flags=%s" % (r.get("status"), r.get("len"), r.get("sec"), r.get("err"), ",".join(flags)))
-    print("    head: %s" % body[:n])
+print("==== A. rsshub.ktachibana.party 细查 ====")
+for h in ["ShamsCharania", "trailblazers", "TrailBlazersPR"]:
+    r = get("https://rsshub.ktachibana.party/twitter/user/%s" % h)
+    print("-- %s status=%s len=%s" % (h, r["status"], r["len"]))
+    b = r["body"]
+    items = re.findall(r"<item>(.*?)</item>", b, re.S)
+    print("   items=%d" % len(items))
+    for it in items[:3]:
+        ti = re.search(r"<title><!\[CDATA\[(.*?)\]\]></title>", it, re.S) or re.search(r"<title>(.*?)</title>", it, re.S)
+        pd = re.search(r"<pubDate>(.*?)</pubDate>", it, re.S)
+        lk = re.search(r"<link>(.*?)</link>", it, re.S)
+        ds = re.search(r"<description>(.*?)</description>", it, re.S)
+        print("   T:", (ti.group(1) if ti else "")[:120].replace("\n", " "))
+        print("   D:", (pd.group(1) if pd else ""), "| L:", (lk.group(1) if lk else "")[:100])
+        print("   S:", re.sub(r"<[^>]+>", " ", (ds.group(1) if ds else ""))[:160].replace("\n", " "))
 
-handle = "ShamsCharania"
-print("==== 1. syndication timeline-profile ====")
-for u in [
-    "https://syndication.twitter.com/srv/timeline-profile/screen-name/%s" % handle,
-    "https://syndication.twitter.com/srv/timeline-profile/screen-name/%s?showHeader=false&showReplies=false&lang=en" % handle,
-]:
-    brief(get(u))
+print("==== B. rsshub 其他镜像 ====")
+for base in ["https://rsshub.ktachibana.party", "https://rsshub.app", "https://rsshub.rssforever.com",
+             "https://rsshub.feeded.xyz", "https://rsshub.liumingye.cn", "https://rsshub.umzzz.com"]:
+    r = get(base + "/twitter/user/ShamsCharania", timeout=20)
+    print("  %-40s status=%s len=%s err=%s" % (base, r["status"], r["len"], r.get("err")))
 
-print("==== 2. cdn.syndication ====")
-brief(get("https://cdn.syndication.twimg.com/timeline/profile?screen_name=%s&with_replies=false&dnt=false" % handle))
-
-print("==== 3. rsshub public ====")
-for base in ["https://rsshub.app", "https://rsshub.rssforever.com", "https://rsshub.pseudoyu.com",
-             "https://rsshub.ktachibana.party", "https://rsshub.email-once.com", "https://rsshub.feeded.xyz",
-             "https://rsshub.umzzz.com", "https://rsshub.vtran.io", "https://rsshub.liumingye.cn"]:
-    brief(get(base + "/twitter/user/" + handle, timeout=20), 160)
-
-print("==== 4. nitter instances ====")
-for base in ["https://nitter.net", "https://xcancel.com", "https://nitter.poast.org",
-             "https://nitter.privacyredirect.com", "https://lightbrd.com", "https://nitter.tiekoetter.com",
-             "https://nitter.space", "https://nitter.catsarch.com", "https://nitter.kavin.rocks"]:
-    r = get(base + "/" + handle, timeout=18)
-    brief(r, 120)
-
-print("==== 5. x.com direct ====")
-for ua in [UA, "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"]:
-    r = get("https://x.com/%s" % handle, headers={"User-Agent": ua})
-    print("  UA=%s" % ua[:40]); brief(r, 160)
-
-print("==== 6. guest token ====")
-BEARER = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
-r = get("https://api.twitter.com/1.1/guest/activate.json", headers={"Authorization": "Bearer " + BEARER}, data=b"")
-brief(r, 200)
-if r.get("status") == 200:
-    try:
-        gt = json.loads(r["body"]).get("guest_token")
-        print("  guest_token=%s" % (gt[:12] if gt else None))
-        # 尝试 v1.1 user timeline / v2 user by username / graphql
-        h2 = {"Authorization": "Bearer " + BEARER, "x-guest-token": gt or ""}
-        brief(get("https://api.twitter.com/1.1/statuses/user_timeline.json?screen_name=%s&count=5&tweet_mode=extended" % handle, headers=h2), 250)
-        brief(get("https://api.twitter.com/2/users/by/username/%s" % handle, headers=h2), 250)
-    except Exception as e:
-        print("  parse err", e)
-
-print("==== 7. fxtwitter / vxtwitter ====")
-brief(get("https://api.fxtwitter.com/%s" % handle), 250)
-
-print("==== 8. nitter status api ====")
+print("==== C. nitter 实例（status.d420.de 健康列表） ====")
 r = get("https://status.d420.de/api/v1/instances")
-brief(r, 400)
+hosts = []
+try:
+    d = json.loads(r["body"])
+    for x in d.get("hosts", []):
+        if x.get("healthy"):
+            hosts.append((x["url"].rstrip("/"), x.get("rss"), x.get("points")))
+except Exception as e:
+    print("parse err", e)
+print("healthy hosts:", [h[0] for h in hosts])
+for base, rss_ok, pts in hosts[:12]:
+    r = get(base + "/ShamsCharania/rss", timeout=18)
+    b = r["body"]
+    nitems = b.count("<item>")
+    has_media = "media" in b.lower() or "tweet" in b.lower()
+    print("  %-36s rss-status=%s len=%s items=%s media=%s err=%s" % (base, r["status"], r["len"], nitems, has_media, r.get("err")))
+    if r["status"] == 200 and nitems:
+        it = re.findall(r"<item>(.*?)</item>", b, re.S)[0]
+        print("      sample:", re.sub(r"\s+", " ", it)[:400])
+    # 只试前 4 个的 HTML
+for base, rss_ok, pts in hosts[:4]:
+    r = get(base + "/ShamsCharania", timeout=18)
+    print("  HTML %-32s status=%s len=%s has-timeline=%s" % (base, r["status"], r["len"], "timeline-item" in r["body"]))
 
-print("==== 9. google news rss ====")
-brief(get("https://news.google.com/rss/search?q=site%%3Ax.com%%2F%s&hl=en-US&gl=US&ceid=US:en" % handle), 400)
+print("==== D. jina 代理 syndication ====")
+for u in ["https://r.jina.ai/https://syndication.twitter.com/srv/timeline-profile/screen-name/ShamsCharania",
+          "https://r.jina.ai/https://x.com/ShamsCharania/with_replies"]:
+    r = get(u, timeout=45)
+    print("  %s status=%s len=%s" % (u[:80], r["status"], r["len"]))
+    print("    head:", re.sub(r"\s+", " ", r["body"])[:300])
 
-print("==== 10. socialdata no key ====")
-brief(get("https://api.socialdata.tools/twitter/user/%s" % handle), 200)
-print("PROBE_DONE")
+print("PROBE2_DONE")
