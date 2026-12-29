@@ -1,81 +1,84 @@
 # -*- coding: utf-8 -*-
-"""临时探针 3：Nitter RSS / RSSHub RSS 细节、时效、字段。验证完删除。"""
+"""临时探针 4：fxtwitter 统计、RSSHub 公共实例池、Nitter RSS 全量体检。验证完删除。"""
 import json, time, re, urllib.request, urllib.error
 from datetime import datetime, timezone, timedelta
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/124.0")
 
-def get(url, timeout=25):
-    h = {"User-Agent": UA, "Accept": "text/html,application/json,application/rss+xml,*/*",
-         "Accept-Language": "en-US,en;q=0.9"}
+def get(url, timeout=15, accept="application/rss+xml,application/json,text/html,*/*"):
+    h = {"User-Agent": UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.9"}
     t = time.time()
     try:
         req = urllib.request.Request(url, headers=h)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             b = r.read()
-            return {"status": r.status, "len": len(b), "sec": round(time.time() - t, 1),
-                    "body": b.decode("utf-8", "ignore")}
+            return {"status": r.status, "len": len(b), "body": b.decode("utf-8", "ignore"), "sec": round(time.time() - t, 1)}
     except urllib.error.HTTPError as e:
-        return {"status": e.code, "len": 0, "sec": round(time.time() - t, 1), "body": ""}
+        return {"status": e.code, "len": 0, "body": "", "sec": round(time.time() - t, 1)}
     except Exception as e:
-        return {"status": 0, "len": 0, "sec": round(time.time() - t, 1), "body": "", "err": str(e)[:80]}
-
-def items(xml):
-    return re.findall(r"<item>(.*?)</item>", xml, re.S)
-
-def field(it, tag):
-    m = re.search(r"<%s>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</%s>" % (tag, tag), it, re.S)
-    return m.group(1).strip() if m else ""
-
-def parse_dt(s):
-    try:
-        return datetime.strptime(s, "%a, %d %b %Y %H:%M:%S %Z").replace(tzinfo=timezone.utc)
-    except Exception:
-        return None
+        return {"status": 0, "len": 0, "body": "", "sec": round(time.time() - t, 1), "err": str(e)[:60]}
 
 now = datetime.now(timezone.utc)
-print("now_utc", now.isoformat())
 
-for base, path in [("https://nitter.netbub.com", "/%s/rss"), ("https://xcopy.uk", "/%s/rss"),
-                   ("https://rsshub.ktachibana.party", "/twitter/user/%s")]:
-    print("\n########", base)
-    for h in ["trailblazers", "TrailBlazersPR", "ShamsCharania"]:
-        r = get(base + (path % h))
-        its = items(r["body"])
-        print("== %s status=%s len=%s items=%d" % (h, r["status"], r["len"], len(its)))
-        if not its:
-            continue
-        print("  RAW first item:", re.sub(r"\s+", " ", its[0])[:900])
-        dts = [parse_dt(field(it, "pubDate")) for it in its]
-        dts = [d for d in dts if d]
-        recent = [d for d in dts if now - d <= timedelta(days=4)]
-        rts = sum(1 for it in its if field(it, "title").startswith("RT by") or field(it, "title").startswith("R to"))
-        print("  dates: newest=%s oldest=%s | within4d=%d | RT-like=%d" % (
-            max(dts).isoformat() if dts else None, min(dts).isoformat() if dts else None, len(recent), rts))
-        # 看最近 3 条的 title/link/creator
-        rec = [(parse_dt(field(it, "pubDate")), it) for it in its]
-        rec = sorted([x for x in rec if x[0]], key=lambda x: x[0], reverse=True)[:3]
-        for d, it in rec:
-            print("   -", d.isoformat(), "|", field(it, "dc:creator"), "|", field(it, "title")[:90].replace("\n", " "), "|", field(it, "link")[:80])
-    # 参数限制测试
-    if "ktachibana" in base:
-        for q in ["?limit=20", "?limit=50"]:
-            r = get(base + "/twitter/user/ShamsCharania" + q)
-            print("  rsshub %s items=%d len=%d" % (q, len(items(r["body"])), r["len"]))
-    if "netbub" in base:
-        for q in ["?limit=50", "?show-replies=true"]:
-            r = get(base + "/trailblazers/rss" + q)
-            print("  nitter rss %s items=%d len=%d" % (q, len(items(r["body"])), r["len"]))
-        r2 = get(base + "/trailblazers/search?f=tweets&e-nativeretweets=on")
-        print("  search page status=%s len=%s" % (r2["status"], r2["len"]))
+def parse_rss_dates(xml):
+    dts = []
+    for m in re.finditer(r"<pubDate>(.*?)</pubDate>", xml, re.S):
+        try:
+            dts.append(datetime.strptime(m.group(1).strip(), "%a, %d %b %Y %H:%M:%S %Z").replace(tzinfo=timezone.utc))
+        except Exception:
+            pass
+    return dts
 
-print("\n==== status.d420 全部实例（含未健康）====")
-r = get("https://status.d420.de/api/v1/instances")
+print("==== A. fxtwitter / vxtwitter 单帖 ====")
+for u in ["https://api.fxtwitter.com/ShamsCharania/status/2137657744400286059",
+          "https://api.vxtwitter.com/ShamsCharania/status/2137657744400286059",
+          "https://api.fxtwitter.com/2/status/2137657744400286059"]:
+    r = get(u, accept="application/json")
+    print("  %s -> %s len=%s" % (u, r["status"], r["len"]))
+    print("    ", r["body"][:400].replace("\n", " "))
+
+print("==== B. RSSHub 公共实例池 ====")
+bases = set()
+r = get("https://raw.githubusercontent.com/DIYgod/RSSHub/master/README.md", timeout=20)
+for m in re.finditer(r"https?://[a-zA-Z0-9.-]*rsshub[a-zA-Z0-9.-]*\.[a-z]{2,}", r["body"]):
+    bases.add(m.group(0).rstrip("/"))
+print("from README:", len(bases))
+for u in ["https://rsshub.app", "https://rsshub.rssforever.com", "https://rsshub.feeded.xyz",
+          "https://rsshub.ktachibana.party", "https://rsshub.email-once.com", "https://rsshub.umzzz.com",
+          "https://rsshub.vtran.io", "https://rsshub.pseudoyu.com", "https://rsshub.liumingye.cn",
+          "https://rsshub.moeyy.cn", "https://rsshub.woodland.cafe", "https://rsshub.keiju.co",
+          "https://rsshub.dup.plus", "https://rsshub.321179.xyz", "https://rsshub.ovo.cool"]:
+    bases.add(u)
+res = []
+for b in sorted(bases):
+    r = get(b + "/twitter/user/ShamsCharania", timeout=12)
+    b2 = r["body"]
+    its = re.findall(r"<item>(.*?)</item>", b2, re.S)
+    dts = parse_rss_dates(b2)
+    fresh = len([d for d in dts if now - d <= timedelta(days=4)])
+    print("  %-40s status=%s items=%d fresh=%d len=%s err=%s" % (b, r["status"], len(its), fresh, r["len"], r.get("err", "")))
+    if its:
+        ti = re.search(r"<title>(.*?)</title>", its[0], re.S)
+        print("      newest:", max(dts).isoformat() if dts else None, "|", (ti.group(1) if ti else "")[:80])
+
+print("==== C. Nitter 实例全量体检（RSS） ====")
+r = get("https://status.d420.de/api/v1/instances", timeout=15)
+hosts = []
 try:
-    d = json.loads(r["body"])
-    for x in d.get("hosts", []):
-        print("  %-34s healthy=%s rss=%s pts=%s" % (x["url"], x.get("healthy"), x.get("rss"), x.get("points")))
+    for x in json.loads(r["body"]).get("hosts", []):
+        hosts.append(x)
 except Exception as e:
-    print("err", e)
-print("PROBE3_DONE")
+    print("parse err", e)
+print("total hosts:", len(hosts))
+for x in hosts:
+    u = x["url"].rstrip("/")
+    r = get(u + "/ShamsCharania/rss", timeout=12)
+    b = r["body"]
+    its = re.findall(r"<item>(.*?)</item>", b, re.S)
+    dts = parse_rss_dates(b)
+    fresh = len([d for d in dts if now - d <= timedelta(days=4)])
+    print("  %-34s healthy=%-5s status=%s items=%d fresh=%d newest=%s" % (
+        u, x.get("healthy"), r["status"], len(its), fresh,
+        max(dts).strftime("%m-%d %H:%M") if dts else "-"))
+print("PROBE4_DONE")
