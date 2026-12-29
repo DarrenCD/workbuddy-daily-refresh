@@ -47,5 +47,9 @@ python refresh_snapshot.py
   - 若仍被拦导致榜单条数不足，脚本**不写 `assets/hupu.json`** 并以退出码 1 结束；workflow 里配了 `continue-on-error: true`，`refresh_snapshot.py` 会自动沿用线上旧数据，不会清空。
   - 榜单分页是前端路由，服务端只返回第一页（当前约 32 条），属正常现象。
   - `assets/` 已被 `.gitignore` 忽略，抓取产物不入库。
-- 若日后改了 `refresh_snapshot.py` / `basketball.py` / `hupu.py`，请在本仓库里改并推送，云端才会用新版。本仓库是自动化脚本的「唯一真源」。
+- X · 场边（`x.py`）**免凭据自动刷新**：按 Nitter 镜像 HTML（可选）→ 官方 API（可选）→ socialdata（可选）→ **RSSHub 镜像 RSS**（默认 `https://rsshub.ktachibana.party/twitter/user/<账号>`）→ **公共 Nitter 实例 RSS**（`https://nitter.netbub.com/<账号>/rss` 等，自动读 status.d420.de 健康列表）→ r.jina.ai 预览页 逐级降级；RSS 源抓到的帖子用 FxTwitter 公开接口（`api.fxtwitter.com/<账号>/status/<id>`）回填点赞/转发/评论/浏览数。
+  - 免凭据源每轮只给每个账号最新几条（RSSHub 约 5 条），所以 `x.py` 会拉线上快照已有的 `x.posts`，按单帖 id 去重后滚动合并（保留 4 天窗口、每账号上限 14 条、总计 30 条），每 2 小时跑一次即可攒出完整时间线。
+  - 需要换源时在仓库 Variables 配 `RSSHUB_BASES` / `NITTER_RSS_BASES`（逗号分隔），或配 `X_BEARER_TOKEN` / `SOCIALDATA_API_KEY` 切到付费稳定源。
+  - 全部源失败时不改 `assets/x.json`，`refresh_snapshot.py` 沿用线上旧 `x` 字段，页面不会变空。
+- 若日后改了 `refresh_snapshot.py` / `basketball.py` / `hupu.py` / `x.py`，请在本仓库里改并推送，云端才会用新版。本仓库是自动化脚本的「唯一真源」。
 - 想改刷新时间：编辑 `daily-refresh.yml` 里的 `cron`（注意是 UTC）。
