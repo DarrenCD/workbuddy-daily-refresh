@@ -506,16 +506,17 @@ def fresh_enough():
 
 
 def load_online_x():
-    """取线上快照里已有的 x（用于滚动合并，也兜 fresh_enough 失败时不清空历史）。"""
+    """取线上快照里已有的 x（用于滚动合并，也兜 fresh_enough 失败时不清空历史）。
+    textdb 偶发 500，必须重试；失败只影响本轮合并范围，不影响写新帖。"""
     try:
-        txt = http(SNAP_URL, timeout=25, tries=1)
+        txt = http(SNAP_URL, timeout=30, tries=4)
         v = json.loads(txt)
         for _ in range(2):
             if isinstance(v, str):
                 v = json.loads(v)
         return v or {}
     except Exception as e:
-        print("[warn] 读线上快照失败: %s" % str(e)[:70])
+        print("[warn] 读线上快照失败（本轮不做历史合并）: %s" % str(e)[:70])
         return {}
 
 
