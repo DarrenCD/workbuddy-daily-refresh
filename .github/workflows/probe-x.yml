@@ -10,5 +10,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: probe
-        run: python probe_x.py
+      - name: run x.py
+        run: python x.py --debug
+      - name: show x.json
+        run: |
+          python - <<'PY'
+          import json
+          d=json.load(open('assets/x.json',encoding='utf-8'))
+          print(d['updated'], '|', d['window'], '|', d['total'])
+          print(d['note'])
+          print([(a['h'],a['total']) for a in d['accounts']])
+          for p in d['posts']:
+              print(p['at'][5:16], p['h'], p['l'], p['r'], p['c'], p['v'], '|', p['t'][:80].replace('\n',' '))
+          PY
