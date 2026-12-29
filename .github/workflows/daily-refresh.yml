@@ -31,14 +31,20 @@ jobs:
         run: python hupu.py
 
       - name: 抓取 X 场边（3 个账号：球队/公关/名记）
-        # 需要下列任一凭据，缺省时该步只打印提示、不写文件（不会清空页面）：
+        # 默认免凭据：RSSHub 镜像 RSS（rsshub.ktachibana.party）+ 公共 Nitter 实例 RSS，
+        # 再用 FxTwitter 回填互动数，并与线上快照旧帖滚动合并（每 2 小时补最新几条，4 天窗口）。
+        # 可选凭据（配了优先用）：
         #   Secret  X_BEARER_TOKEN     X 官方 API v2（最稳）
         #   Secret  SOCIALDATA_API_KEY socialdata.tools
-        #   Variable XCANCEL_BASE      自建 Nitter 实例（公共镜像 2026-12 已全灭）
+        #   Variable RSSHUB_BASES      RSSHub 镜像（逗号分隔，覆盖默认）
+        #   Variable NITTER_RSS_BASES  Nitter 实例（逗号分隔，补默认）
+        #   Variable XCANCEL_BASE      自建 Nitter 实例（HTML 时间线）
         # 全部失败 → x.py 不改 assets/x.json，refresh_snapshot.py 沿用线上旧 x 字段。
         continue-on-error: true
         env:
           XCANCEL_BASE: ${{ vars.XCANCEL_BASE }}
+          RSSHUB_BASES: ${{ vars.RSSHUB_BASES }}
+          NITTER_RSS_BASES: ${{ vars.NITTER_RSS_BASES }}
           X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
           SOCIALDATA_API_KEY: ${{ secrets.SOCIALDATA_API_KEY }}
         run: python x.py
