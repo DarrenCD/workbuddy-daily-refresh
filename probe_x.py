@@ -1,15 +1,14 @@
 # -*- coding: utf-8 -*-
-"""临时探针 2：细查 RSSHub / Nitter 实例 / jina 代理 syndication。验证完删除。"""
+"""临时探针 3：Nitter RSS / RSSHub RSS 细节、时效、字段。验证完删除。"""
 import json, time, re, urllib.request, urllib.error
+from datetime import datetime, timezone, timedelta
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/124.0")
 
-def get(url, headers=None, timeout=25):
+def get(url, timeout=25):
     h = {"User-Agent": UA, "Accept": "text/html,application/json,application/rss+xml,*/*",
          "Accept-Language": "en-US,en;q=0.9"}
-    if headers:
-        h.update(headers)
     t = time.time()
     try:
         req = urllib.request.Request(url, headers=h)
@@ -18,65 +17,65 @@ def get(url, headers=None, timeout=25):
             return {"status": r.status, "len": len(b), "sec": round(time.time() - t, 1),
                     "body": b.decode("utf-8", "ignore")}
     except urllib.error.HTTPError as e:
-        b = e.read() if hasattr(e, "read") else b""
-        return {"status": e.code, "len": len(b), "sec": round(time.time() - t, 1),
-                "body": b.decode("utf-8", "ignore")[:500]}
+        return {"status": e.code, "len": 0, "sec": round(time.time() - t, 1), "body": ""}
     except Exception as e:
-        return {"status": 0, "len": 0, "sec": round(time.time() - t, 1),
-                "body": "", "err": "%s: %s" % (type(e).__name__, str(e)[:100])}
+        return {"status": 0, "len": 0, "sec": round(time.time() - t, 1), "body": "", "err": str(e)[:80]}
 
-print("==== A. rsshub.ktachibana.party 细查 ====")
-for h in ["ShamsCharania", "trailblazers", "TrailBlazersPR"]:
-    r = get("https://rsshub.ktachibana.party/twitter/user/%s" % h)
-    print("-- %s status=%s len=%s" % (h, r["status"], r["len"]))
-    b = r["body"]
-    items = re.findall(r"<item>(.*?)</item>", b, re.S)
-    print("   items=%d" % len(items))
-    for it in items[:3]:
-        ti = re.search(r"<title><!\[CDATA\[(.*?)\]\]></title>", it, re.S) or re.search(r"<title>(.*?)</title>", it, re.S)
-        pd = re.search(r"<pubDate>(.*?)</pubDate>", it, re.S)
-        lk = re.search(r"<link>(.*?)</link>", it, re.S)
-        ds = re.search(r"<description>(.*?)</description>", it, re.S)
-        print("   T:", (ti.group(1) if ti else "")[:120].replace("\n", " "))
-        print("   D:", (pd.group(1) if pd else ""), "| L:", (lk.group(1) if lk else "")[:100])
-        print("   S:", re.sub(r"<[^>]+>", " ", (ds.group(1) if ds else ""))[:160].replace("\n", " "))
+def items(xml):
+    return re.findall(r"<item>(.*?)</item>", xml, re.S)
 
-print("==== B. rsshub 其他镜像 ====")
-for base in ["https://rsshub.ktachibana.party", "https://rsshub.app", "https://rsshub.rssforever.com",
-             "https://rsshub.feeded.xyz", "https://rsshub.liumingye.cn", "https://rsshub.umzzz.com"]:
-    r = get(base + "/twitter/user/ShamsCharania", timeout=20)
-    print("  %-40s status=%s len=%s err=%s" % (base, r["status"], r["len"], r.get("err")))
+def field(it, tag):
+    m = re.search(r"<%s>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</%s>" % (tag, tag), it, re.S)
+    return m.group(1).strip() if m else ""
 
-print("==== C. nitter 实例（status.d420.de 健康列表） ====")
+def parse_dt(s):
+    try:
+        return datetime.strptime(s, "%a, %d %b %Y %H:%M:%S %Z").replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+now = datetime.now(timezone.utc)
+print("now_utc", now.isoformat())
+
+for base, path in [("https://nitter.netbub.com", "/%s/rss"), ("https://xcopy.uk", "/%s/rss"),
+                   ("https://rsshub.ktachibana.party", "/twitter/user/%s")]:
+    print("\n########", base)
+    for h in ["trailblazers", "TrailBlazersPR", "ShamsCharania"]:
+        r = get(base + (path % h))
+        its = items(r["body"])
+        print("== %s status=%s len=%s items=%d" % (h, r["status"], r["len"], len(its)))
+        if not its:
+            continue
+        print("  RAW first item:", re.sub(r"\s+", " ", its[0])[:900])
+        dts = [parse_dt(field(it, "pubDate")) for it in its]
+        dts = [d for d in dts if d]
+        recent = [d for d in dts if now - d <= timedelta(days=4)]
+        rts = sum(1 for it in its if field(it, "title").startswith("RT by") or field(it, "title").startswith("R to"))
+        print("  dates: newest=%s oldest=%s | within4d=%d | RT-like=%d" % (
+            max(dts).isoformat() if dts else None, min(dts).isoformat() if dts else None, len(recent), rts))
+        # 看最近 3 条的 title/link/creator
+        rec = [(parse_dt(field(it, "pubDate")), it) for it in its]
+        rec = sorted([x for x in rec if x[0]], key=lambda x: x[0], reverse=True)[:3]
+        for d, it in rec:
+            print("   -", d.isoformat(), "|", field(it, "dc:creator"), "|", field(it, "title")[:90].replace("\n", " "), "|", field(it, "link")[:80])
+    # 参数限制测试
+    if "ktachibana" in base:
+        for q in ["?limit=20", "?limit=50"]:
+            r = get(base + "/twitter/user/ShamsCharania" + q)
+            print("  rsshub %s items=%d len=%d" % (q, len(items(r["body"])), r["len"]))
+    if "netbub" in base:
+        for q in ["?limit=50", "?show-replies=true"]:
+            r = get(base + "/trailblazers/rss" + q)
+            print("  nitter rss %s items=%d len=%d" % (q, len(items(r["body"])), r["len"]))
+        r2 = get(base + "/trailblazers/search?f=tweets&e-nativeretweets=on")
+        print("  search page status=%s len=%s" % (r2["status"], r2["len"]))
+
+print("\n==== status.d420 全部实例（含未健康）====")
 r = get("https://status.d420.de/api/v1/instances")
-hosts = []
 try:
     d = json.loads(r["body"])
     for x in d.get("hosts", []):
-        if x.get("healthy"):
-            hosts.append((x["url"].rstrip("/"), x.get("rss"), x.get("points")))
+        print("  %-34s healthy=%s rss=%s pts=%s" % (x["url"], x.get("healthy"), x.get("rss"), x.get("points")))
 except Exception as e:
-    print("parse err", e)
-print("healthy hosts:", [h[0] for h in hosts])
-for base, rss_ok, pts in hosts[:12]:
-    r = get(base + "/ShamsCharania/rss", timeout=18)
-    b = r["body"]
-    nitems = b.count("<item>")
-    has_media = "media" in b.lower() or "tweet" in b.lower()
-    print("  %-36s rss-status=%s len=%s items=%s media=%s err=%s" % (base, r["status"], r["len"], nitems, has_media, r.get("err")))
-    if r["status"] == 200 and nitems:
-        it = re.findall(r"<item>(.*?)</item>", b, re.S)[0]
-        print("      sample:", re.sub(r"\s+", " ", it)[:400])
-    # 只试前 4 个的 HTML
-for base, rss_ok, pts in hosts[:4]:
-    r = get(base + "/ShamsCharania", timeout=18)
-    print("  HTML %-32s status=%s len=%s has-timeline=%s" % (base, r["status"], r["len"], "timeline-item" in r["body"]))
-
-print("==== D. jina 代理 syndication ====")
-for u in ["https://r.jina.ai/https://syndication.twitter.com/srv/timeline-profile/screen-name/ShamsCharania",
-          "https://r.jina.ai/https://x.com/ShamsCharania/with_replies"]:
-    r = get(u, timeout=45)
-    print("  %s status=%s len=%s" % (u[:80], r["status"], r["len"]))
-    print("    head:", re.sub(r"\s+", " ", r["body"])[:300])
-
-print("PROBE2_DONE")
+    print("err", e)
+print("PROBE3_DONE")
